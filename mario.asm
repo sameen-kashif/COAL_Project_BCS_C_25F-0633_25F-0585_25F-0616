@@ -1718,6 +1718,127 @@ update_physics:
     je .done
     dec word [invuln_ticks]
 .done:
+; Module 10: Tile collision, pits, head hits and entity overlap.
+; collide_world snaps Mario to the floor and triggers blocks on upward contact.
+
+collide_world:
+    push ax
+    push bx
+    push cx
+    push si
+    ; Stop horizontal motion at solid side tiles.
+    cmp word [mario_vx], 0
+    jge .check_right_wall
+    cmp word [mario_x], 0
+    jne .left_wall_test
+    mov word [mario_vx], 0
+    jmp .floor
+.left_wall_test:
+    mov bx, [mario_x]
+    dec bx
+    mov ax, [mario_y]
+    cmp byte [super_form], 1
+    jne .left_small_height
+    sub ax, 24
+    jmp .left_query
+.left_small_height:
+    sub ax, 8
+.left_query:
+    call get_tile
+    call is_solid_tile
+    jnc .check_right_wall
+    mov ax, [mario_x]
+    and ax, 0FFF0h
+    add ax, 16
+    mov [mario_x], ax
+    mov word [mario_vx], 0
+    jmp .floor
+.check_right_wall:
+    cmp word [mario_vx], 0
+    jle .floor
+    mov bx, [mario_x]
+    add bx, 12
+    mov ax, [mario_y]
+    cmp byte [super_form], 1
+    jne .right_small_height
+    sub ax, 24
+    jmp .right_query
+.right_small_height:
+    sub ax, 8
+.right_query:
+    call get_tile
+    call is_solid_tile
+    jnc .floor
+    mov ax, [mario_x]
+    add ax, 12
+    and ax, 0FFF0h
+    sub ax, 12
+    mov [mario_x], ax
+    mov word [mario_vx], 0
+.floor:
+    ; Floor / pipe landing: query tile at Mario's feet.
+    mov ax, [mario_y]
+    mov bx, [mario_x]
+    add bx, 6
+    call get_tile
+    call is_solid_tile
+    jnc .head
+    mov ax, [mario_y]
+    and ax, 0FFF0h
+    mov [mario_y], ax
+    mov word [mario_vy], 0
+    mov byte [on_ground], 1
+    mov byte [stomp_chain], 0
+    jmp .pit
+.head:
+    mov byte [on_ground], 0
+    cmp word [mario_vy], 0
+    jge .pit
+    mov ax, [mario_y]
+    cmp byte [super_form], 1
+    jne .small_head
+    sub ax, 33
+    jmp .head_query
+.small_head:
+    sub ax, 17
+.head_query:
+    mov bx, [mario_x]
+    add bx, 6
+    call get_tile
+    cmp al, 2
+    je .block_hit
+    cmp al, 3
+    je .block_hit
+    cmp al, 4
+    je .block_hit
+    jmp .pit
+.block_hit:
+    call hit_block
+    mov word [mario_vy], 0
+.pit:
+    cmp word [mario_y], 192
+    jb .done
+    call begin_death
+.done:
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; AL tile. Carry set for codes treated as solid.
+is_solid_tile:
+    cmp al, 0
+    je .no
+    cmp al, 11
+    je .no
+    cmp al, 12
+    je .no
+    stc
+    ret
+.no:
+    clc
+    ret
     pop cx
     pop bx
     pop ax
