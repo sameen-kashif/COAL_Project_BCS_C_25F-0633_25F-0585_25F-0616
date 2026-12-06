@@ -3457,3 +3457,49 @@ keyboard_irq:
     pop bx
     pop ax
     iret
+
+
+
+    ; Module 8: IRQ0 increments the frame counter and chains the BIOS timer.
+; wait_for_tick blocks on timer ticks, never on a fixed delay loop.
+
+timer_irq:
+    push ax
+    push ds
+    push cs
+    pop ds
+    inc word [tick_count]
+    pop ds
+    pop ax
+    pushf
+    call far [cs:old08_off]
+    iret
+
+wait_for_tick:
+    mov ax, [tick_count]
+.wait:
+    cmp ax, [tick_count]
+    je .wait
+    mov ax, [tick_count]
+    mov [seen_tick], ax
+    ret
+
+update_clock:
+    push ax
+    cmp byte [game_state], STATE_PLAY
+    jne .done
+    inc word [seconds_ticks]
+    cmp word [seconds_ticks], 18
+    jb .done
+    mov word [seconds_ticks], 0
+    cmp word [game_time], 0
+    je .done
+    dec word [game_time]
+    cmp word [game_time], 0
+    jne .done
+    cmp byte [game_state], STATE_PLAY
+    jne .done
+    call begin_death
+.done:
+    pop ax
+    ret
