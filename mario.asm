@@ -280,3 +280,231 @@ award_coin:
     pop ax
     ret
 
+; Module 13: Score, coin count, lives, health and time HUD.
+; add_score accepts AX points and updates the 32-bit score with ADD/ADC.
+; HUD uses compact colour bars for health and life/time indicators.
+
+number_x         dw 0
+number_y         dw 0
+number_temp_hi   dw 0
+number_temp_lo   dw 0
+digit_masks      db 03Fh,006h,05Bh,04Fh,066h,06Dh,07Dh,007h,07Fh,06Fh
+digit_current    db 0
+
+%macro DRAW_SEGMENT 5
+    test byte [digit_current], (1 << %1)
+    jz %%skip
+    mov ax, [number_x]
+    add ax, %2
+    mov bx, [number_y]
+    add bx, %3
+    mov cx, %4
+    mov dx, %5
+    push word 15
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+%%skip:
+%endmacro
+
+add_score:
+    add [mario_score_lo], ax
+    adc word [mario_score_hi], 0
+    cmp word [mario_score_hi], 000Fh
+    ja .maximum
+    jb .done
+    cmp word [mario_score_lo], 423Fh
+    jbe .done
+.maximum:
+    mov word [mario_score_hi], 000Fh
+    mov word [mario_score_lo], 423Fh
+.done:
+    ret
+
+; draw_digit uses AL and the number_x/number_y scratch coordinates.
+draw_digit:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    xor ah, ah
+    mov si, ax
+    mov al, [digit_masks+si]
+    mov [digit_current], al
+    DRAW_SEGMENT 0, 1, 0, 6, 2
+    DRAW_SEGMENT 1, 6, 1, 2, 3
+    DRAW_SEGMENT 2, 6, 5, 2, 3
+    DRAW_SEGMENT 3, 1, 8, 6, 2
+    DRAW_SEGMENT 4, 0, 5, 2, 3
+    DRAW_SEGMENT 5, 0, 1, 2, 3
+    DRAW_SEGMENT 6, 1, 4, 6, 2
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; draw_decimal accepts AX=value, BX=x, DX=y. Digits are drawn left-to-right.
+draw_decimal:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov [number_x], bx
+    mov [number_y], dx
+    mov bx, 10
+    xor cx, cx
+.convert:
+    xor dx, dx
+    div bx
+    push dx
+    inc cx
+    or ax, ax
+    jnz .convert
+.print:
+    pop ax
+    call draw_digit
+    add word [number_x], 9
+    loop .print
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; draw_score prints the full 32-bit score using repeated long division by ten.
+draw_score:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov [number_x], bx
+    mov [number_y], dx
+    mov ax, [mario_score_hi]
+    mov [number_temp_hi], ax
+    mov ax, [mario_score_lo]
+    mov [number_temp_lo], ax
+    xor si, si
+.divide:
+    mov bx, 10
+    xor dx, dx
+    mov ax, [number_temp_hi]
+    div bx
+    mov [number_temp_hi], ax
+    mov ax, [number_temp_lo]
+    div bx
+    mov [number_temp_lo], ax
+    push dx
+    inc si
+    mov ax, [number_temp_hi]
+    or ax, [number_temp_lo]
+    jnz .divide
+.digits:
+    pop ax
+    call draw_digit
+    add word [number_x], 9
+    dec si
+    jnz .digits
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+draw_hud:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    ; Opaque top strip.
+    mov ax, 0
+    mov bx, 0
+    mov cx, 320
+    mov dx, 16
+    mov si, 1
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    ; Health hearts.
+    mov ax, 70
+    mov bx, 4
+    mov cx, 8
+    mov dx, 8
+    mov si, 4
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    cmp byte [mario_hp], 2
+    jne .time
+    mov ax, 82
+    mov bx, 4
+    mov cx, 8
+    mov dx, 8
+    mov si, 4
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+.time:
+    ; Timer digits sit just before a separate bar that shrinks from 75 pixels.
+    mov ax, [game_time]
+    xor dx, dx
+    mov bx, 4
+    div bx
+    mov cx, ax
+    mov ax, 232
+    mov bx, 5
+    mov dx, 5
+    mov si, 14
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov bx, 8
+    mov dx, 3
+    call draw_score
+    mov ax, [mario_coins]
+    mov bx, 120
+    mov dx, 3
+    call draw_decimal
+    xor ax, ax
+    mov al, [mario_lives]
+    mov bx, 180
+    mov dx, 3
+    call draw_decimal
+    mov ax, [game_time]
+    mov bx, 202
+    mov dx, 3
+    call draw_decimal
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
