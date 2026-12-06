@@ -3358,3 +3358,36 @@ present_frame:
     pop cx
     pop ax
     ret
+
+
+
+    ; Module 6: Monotonic horizontal camera. World width=960, maximum camera=640.
+; update_camera preserves registers and clamps Mario to the screen's left wall.
+
+update_camera:
+    push ax
+    push bx
+    mov ax, [mario_x]
+    sub ax, [camera_x]
+    cmp ax, 160
+    jbe .left_wall
+    mov bx, [mario_x]
+    sub bx, 160
+    cmp bx, 640
+    jbe .clamp
+    mov bx, 640
+.clamp:
+    cmp bx, [camera_x]
+    jbe .left_wall
+    mov [camera_x], bx
+.left_wall:
+    mov ax, [mario_x]
+    cmp ax, [camera_x]
+    jae .done
+    mov ax, [camera_x]
+    mov [mario_x], ax
+    mov word [mario_vx], 0
+.done:
+    pop bx
+    pop ax
+    ret
