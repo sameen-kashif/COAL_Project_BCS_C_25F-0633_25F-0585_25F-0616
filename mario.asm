@@ -508,3 +508,398 @@ draw_hud:
     pop ax
     ret
 
+; Module 14: Title, playing, paused, dying, life-lost, win and game-over states.
+; update_state dispatches one simulation frame and interprets menu/pause controls.
+
+update_state:
+    cmp byte [key_pressed+01h], 1
+    jne .not_escape
+    mov byte [key_pressed+01h], 0
+    cmp byte [game_state], STATE_TITLE
+    jne .to_title
+    mov byte [quit_flag], 1
+    ret
+.to_title:
+    mov byte [game_state], STATE_TITLE
+    ret
+.not_escape:
+    cmp byte [game_state], STATE_TITLE
+    jne .not_title
+    cmp byte [key_pressed+1Ch], 1
+    je .title_start
+    jmp .draw
+.title_start:
+    mov byte [key_pressed+1Ch], 0
+    mov byte [game_state], STATE_PLAY
+    call new_game
+    jmp .draw
+.not_title:
+    cmp byte [game_state], STATE_PLAY
+    jne .not_play
+    cmp byte [key_pressed+19h], 1
+    jne .playing
+    mov byte [key_pressed+19h], 0
+    mov byte [game_state], STATE_PAUSE
+    jmp .draw
+.playing:
+    call update_physics
+    call update_enemies
+    call update_items
+    call check_flag
+    jmp .draw
+.not_play:
+    cmp byte [game_state], STATE_PAUSE
+    jne .end_states
+    cmp byte [key_pressed+19h], 1
+    jne .draw
+    mov byte [key_pressed+19h], 0
+    mov byte [game_state], STATE_PLAY
+    jmp .draw
+.end_states:
+    cmp byte [game_state], STATE_WIN
+    je .end_screen
+    cmp byte [game_state], STATE_OVER
+    je .end_screen
+    cmp byte [game_state], STATE_LIFE
+    jne .death_state
+    inc word [death_ticks]
+    cmp word [death_ticks], 36
+    jb .draw
+    call initialize_level
+    call reset_level
+    mov byte [game_state], STATE_PLAY
+    jmp .draw
+.death_state:
+    cmp byte [game_state], STATE_DYING
+    jne .draw
+    inc word [death_ticks]
+    cmp word [death_ticks], 27
+    jb .draw
+    call finish_death
+    jmp .draw
+.end_screen:
+    cmp byte [key_pressed+1Ch], 1
+    je .end_confirmed
+    jmp .draw
+.end_confirmed:
+    mov byte [key_pressed+1Ch], 0
+    cmp byte [game_state], STATE_OVER
+    jne .return_title
+.return_title:
+    mov byte [game_state], STATE_TITLE
+    jmp .draw
+.draw:
+    call render_frame
+    ret
+
+render_frame:
+    call clear_frame
+    cmp byte [game_state], STATE_TITLE
+    jne .check_win
+    jmp .title
+.check_win:
+    cmp byte [game_state], STATE_WIN
+    jne .check_over
+    jmp .win_screen
+.check_over:
+    cmp byte [game_state], STATE_OVER
+    jne .check_life
+    jmp .over_screen
+.check_life:
+    cmp byte [game_state], STATE_LIFE
+    jne .draw_world
+    jmp .life_screen
+.draw_world:
+    call draw_sky_and_clouds
+    call draw_level
+    call draw_entities
+    call draw_mario
+    call draw_hud
+    cmp byte [game_state], STATE_PAUSE
+    je .pause_overlay
+    jmp .present
+.pause_overlay:
+    mov ax, 90
+    mov bx, 82
+    mov cx, 140
+    mov dx, 28
+    mov si, 14
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    jmp .present
+.title:
+    mov byte [title_text_color], 15
+    mov bx, 116
+    mov dx, 28
+    mov si, title_game
+    call draw_text
+    mov bx, 124
+    mov dx, 58
+    mov si, title_controls
+    call draw_text
+    mov bx, 96
+    mov dx, 82
+    mov si, title_w
+    call draw_text
+    mov bx, 96
+    mov dx, 98
+    mov si, title_a
+    call draw_text
+    mov bx, 92
+    mov dx, 114
+    mov si, title_d
+    call draw_text
+    mov bx, 68
+    mov dx, 130
+    mov si, title_s
+    call draw_text
+    mov bx, 124
+    mov dx, 146
+    mov si, title_p
+    call draw_text
+    mov bx, 108
+    mov dx, 162
+    mov si, title_enter
+    call draw_text
+    mov bx, 120
+    mov dx, 178
+    mov si, title_esc
+    call draw_text
+.present:
+    call present_frame
+    ret
+.win_screen:
+.over_screen:
+.result_screen:
+    ; Thin red frame around a black results panel.
+    mov ax, 30
+    mov bx, 28
+    mov cx, 260
+    mov dx, 2
+    mov si, 4
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov ax, 30
+    mov bx, 178
+    mov cx, 260
+    mov dx, 2
+    mov si, 4
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov ax, 30
+    mov bx, 28
+    mov cx, 2
+    mov dx, 152
+    mov si, 4
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov ax, 288
+    mov bx, 28
+    mov cx, 2
+    mov dx, 152
+    mov si, 4
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov byte [title_text_color], 12
+    cmp byte [game_state], STATE_WIN
+    je .won_title
+    mov bx, 124
+    mov dx, 54
+    mov si, game_over_title
+    call draw_text
+    jmp .result_stats
+.won_title:
+    mov bx, 96
+    mov dx, 54
+    mov si, won_title
+    call draw_text
+.result_stats:
+    mov byte [title_text_color], 15
+    mov bx, 68
+    mov dx, 82
+    mov si, final_score_label
+    call draw_text
+    mov bx, 168
+    mov dx, 82
+    call draw_score
+    mov byte [title_text_color], 14
+    mov bx, 88
+    mov dx, 104
+    mov si, result_coins_label
+    call draw_text
+    mov ax, [mario_coins]
+    mov bx, 136
+    mov dx, 104
+    call draw_decimal
+    mov bx, 188
+    mov dx, 104
+    mov si, result_time_label
+    call draw_text
+    mov ax, [game_time]
+    mov bx, 228
+    mov dx, 104
+    call draw_decimal
+    mov byte [title_text_color], 10
+    mov bx, 76
+    mov dx, 140
+    mov si, result_prompt
+    call draw_text
+    jmp .present
+.life_screen:
+    mov ax, 56
+    mov bx, 76
+    mov cx, 208
+    mov dx, 44
+    mov si, 1
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov bx, 132
+    mov dx, 82
+    mov si, life_message
+    call draw_text
+    mov bx, 80
+    mov dx, 98
+    mov si, life_remaining
+    call draw_text
+    xor ax, ax
+    mov al, [mario_lives]
+    mov bx, 216
+    mov dx, 98
+    call draw_decimal
+    jmp .present
+
+; Draw a NUL-terminated string from DS:SI at BX,DX using the BIOS 8x8 font.
+draw_text:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    push es
+    mov [title_text_x], bx
+    mov [title_text_y], dx
+    cmp word [title_font_seg], 0
+    jne .font_ready
+    push bx
+    push dx
+    push si
+    mov ax, 1130h
+    mov bh, 03h
+    int 10h
+    mov [title_font_seg], es
+    mov [title_font_off], bp
+    pop si
+    pop dx
+    pop bx
+.font_ready:
+.next_char:
+    lodsb
+    or al, al
+    jz .text_done
+    xor ah, ah
+    mov di, ax
+    shl di, 1
+    shl di, 1
+    shl di, 1
+    add di, [title_font_off]
+    mov [title_char_off], di
+    mov byte [title_row], 0
+.next_row:
+    mov ax, [title_font_seg]
+    mov es, ax
+    mov di, [title_char_off]
+    xor bx, bx
+    mov bl, [title_row]
+    add di, bx
+    mov al, [es:di]
+    mov [title_row_bits], al
+    xor ax, ax
+    mov al, [title_row]
+    add ax, [title_text_y]
+    mov bx, 320
+    mul bx
+    add ax, [title_text_x]
+    mov di, ax
+    mov ax, [frame_seg]
+    mov es, ax
+    mov al, [title_row_bits]
+    mov cx, 8
+.next_pixel:
+    test al, 80h
+    jz .pixel_off
+    mov ah, [title_text_color]
+    mov [es:di], ah
+.pixel_off:
+    inc di
+    shl al, 1
+    loop .next_pixel
+    inc byte [title_row]
+    cmp byte [title_row], 8
+    jne .next_row
+    add word [title_text_x], 8
+    jmp .next_char
+.text_done:
+    pop es
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+title_font_seg dw 0
+title_font_off dw 0
+title_char_off dw 0
+title_text_x dw 0
+title_text_y dw 0
+title_row db 0
+title_row_bits db 0
+title_text_color db 15
+title_game db 'SUPER MARIO', 0
+title_controls db 'CONTROLS', 0
+title_w db 'W / SPACE : JUMP', 0
+title_a db 'A / LEFT  : LEFT', 0
+title_d db 'D / RIGHT : RIGHT', 0
+title_s db 'S : BRAKE   SHIFT : RUN', 0
+title_p db 'P : PAUSE', 0
+title_enter db 'ENTER : START', 0
+title_esc db 'ESC : QUIT', 0
+game_over_title db 'GAME OVER', 0
+won_title db 'YOU WON THE GAME', 0
+final_score_label db 'FINAL SCORE:', 0
+result_coins_label db 'COINS:', 0
+result_time_label db 'TIME:', 0
+result_prompt db 'PRESS ENTER TO PLAY AGAIN', 0
+life_message db 'MARIO DIED', 0
+life_remaining db 'LIVES REMAINING:', 0
+lives_zero_message db '0 LIVES REMAINING', 0
+game_over_message db 'GAME OVER', 0
+
