@@ -1110,6 +1110,97 @@ clean_exit:
 .exit:
     pop ds
     pop dx
+; Module 2: VGA mode 13h setup and drawing helpers.
+; Procedures: set_video_mode, draw_rect. draw_rect stack arguments: x,y,w,h,color.
+; draw_rect preserves all registers. The off-screen segment is selected for each call.
+
+set_video_mode:
+    mov ax, 0013h
+    int 10h
+    ret
+
+; DrawRect(x,y,width,height,color), signed screen coordinates are clipped.
+draw_rect:
+    push bp
+    mov bp, sp
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push es
+    mov ax, [bp+4]
+    mov bx, [bp+6]
+    mov cx, [bp+8]
+    mov dx, [bp+10]
+    mov si, [bp+12]
+    or cx, cx
+    jz .done
+    or dx, dx
+    jz .done
+    cmp ax, 0
+    jge .x_nonnegative
+    mov bx, ax
+    neg bx
+    cmp cx, bx
+    jbe .done
+    sub cx, bx
+    mov [bp+8], cx
+    mov ax, 0
+    mov [bp+4], ax
+.x_nonnegative:
+    mov bx, [bp+6]
+    cmp bx, 0
+    jl .done
+    cmp ax, SCREEN_W
+    jae .done
+    cmp bx, SCREEN_H
+    jae .done
+    mov ax, SCREEN_H
+    sub ax, bx
+    cmp dx, ax
+    jbe .height_ok
+    mov dx, ax
+.height_ok:
+    mov [bp+10], dx
+    mov es, [frame_seg]
+.row:
+    push ax
+    push bx
+    push cx
+    push dx
+    mov ax, bx
+    mov dx, 320
+    mul dx
+    add ax, [bp+4]
+    mov di, ax
+    mov al, byte [bp+12]
+    mov cx, [bp+8]
+    mov dx, SCREEN_W
+    sub dx, [bp+4]
+    cmp cx, dx
+    jbe .width_ok
+    mov cx, dx
+.width_ok:
+    rep stosb
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    inc bx
+    dec word [bp+10]
+    jnz .row
+.done:
+    pop es
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    pop bp
+    ret 10
     pop ax
     mov ax, 4C00h
     int 21h
