@@ -1201,6 +1201,392 @@ draw_rect:
     pop ax
     pop bp
     ret 10
+; Module 4: Pixel-art Mario and rectangle-drawn entities.
+; draw_mario and draw_entities use screen coordinates and preserve registers.
+
+draw_mario:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push es
+    mov ax, [mario_x]
+    sub ax, [camera_x]
+    mov [mario_draw_x], ax
+    mov ax, [mario_y]
+    cmp byte [super_form], 1
+    jne .small_sprite
+    sub ax, 32
+    jmp .sprite_top_ready
+.small_sprite:
+    sub ax, 16
+.sprite_top_ready:
+    mov [mario_draw_y], ax
+    cmp word [invuln_ticks], 0
+    je .sprite_visible
+    test byte [tick_count], 4
+    jnz .sprite_visible
+    jmp .done
+.sprite_visible:
+    mov ax, [frame_seg]
+    mov es, ax
+    mov byte [mario_sprite_row], 0
+.sprite_row:
+    cmp byte [mario_sprite_row], 16
+    jb .sprite_row_draw
+    jmp .done
+.sprite_row_draw:
+    ; Find this row in the 12 by 16 sprite and mirror it when facing left.
+    xor ax, ax
+    mov al, [mario_sprite_row]
+    mov bx, 12
+    mul bx
+    mov si, mario_bitmap
+    add si, ax
+    cmp byte [facing_right], 1
+    je .source_ready
+    add si, 11
+.source_ready:
+    mov [mario_sprite_source], si
+    ; The large form doubles each sprite row to match its 32 pixel height.
+    xor ax, ax
+    mov al, [mario_sprite_row]
+    cmp byte [super_form], 1
+    jne .sprite_row_scale_ready
+    shl ax, 1
+.sprite_row_scale_ready:
+    add ax, [mario_draw_y]
+    mov bx, 320
+    mul bx
+    add ax, [mario_draw_x]
+    mov [mario_sprite_dest], ax
+    mov byte [mario_sprite_pass], 0
+.sprite_row_pass:
+    mov si, [mario_sprite_source]
+    mov di, [mario_sprite_dest]
+    cmp byte [mario_sprite_pass], 0
+    je .sprite_pixels_start
+    add di, 320
+.sprite_pixels_start:
+    mov byte [mario_sprite_col], 0
+.sprite_pixel:
+    cmp byte [facing_right], 1
+    jne .read_mirrored_pixel
+    lodsb
+    jmp .pixel_ready
+.read_mirrored_pixel:
+    mov al, [si]
+    dec si
+.pixel_ready:
+    or al, al
+    jz .pixel_transparent
+    mov [es:di], al
+.pixel_transparent:
+    inc di
+    inc byte [mario_sprite_col]
+    cmp byte [mario_sprite_col], 12
+    jb .sprite_pixel
+    inc byte [mario_sprite_pass]
+    cmp byte [super_form], 1
+    jne .sprite_row_done
+    cmp byte [mario_sprite_pass], 2
+    jb .sprite_row_pass
+.sprite_row_done:
+    inc byte [mario_sprite_row]
+    jmp .sprite_row
+.done:
+    pop es
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+mario_draw_x       dw 0
+mario_draw_y       dw 0
+mario_sprite_source dw 0
+mario_sprite_dest   dw 0
+mario_sprite_row    db 0
+mario_sprite_col    db 0
+mario_sprite_pass   db 0
+; VGA colors: red hat/shirt, blue overalls, tan face, white eyes, brown shoes.
+mario_bitmap:
+    db 0,0,4,4,4,4,4,4,4,4,0,0
+    db 0,4,4,4,4,4,4,15,15,4,4,0
+    db 4,4,4,4,4,4,14,14,4,4,4,4
+    db 4,4,4,4,4,4,4,4,4,4,4,4
+    db 0,4,4,4,4,4,4,4,4,4,4,0
+    db 0,0,6,6,14,14,14,14,14,6,0,0
+    db 0,6,6,14,15,14,15,14,14,14,6,0
+    db 0,6,6,14,15,0,15,14,14,14,14,0
+    db 0,0,6,14,14,14,14,14,14,14,0,0
+    db 0,0,0,14,14,14,14,14,14,15,15,0
+    db 0,4,4,4,1,1,4,4,1,1,4,0
+    db 4,4,4,4,1,1,1,1,4,4,4,0
+    db 4,4,4,4,1,1,1,1,1,4,4,0
+    db 0,0,6,6,1,1,1,1,6,6,0,0
+    db 0,6,6,6,0,0,1,1,6,6,6,0
+    db 6,6,6,0,0,0,0,1,6,6,6,0
+draw_entities:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    xor si, si
+.enemy:
+    cmp si, 8
+    jb .enemy_index_valid
+    jmp .done
+.enemy_index_valid:
+    cmp byte [enemy_active+si], 0
+    jne .enemy_is_active
+    jmp .next
+.enemy_is_active:
+    mov di, si
+    shl di, 1
+    cmp byte [enemy_flattened+si], 1
+    jne .check_enemy_type
+    mov ax, [enemy_x+di]
+    sub ax, [camera_x]
+    mov bx, [enemy_y+di]
+    add bx, 8
+    mov cx, 14
+    mov dx, 6
+    mov byte [entity_sprite_mirror], 0
+    push si
+    mov si, goomba_flat_bitmap
+    call draw_entity_bitmap
+    pop si
+    jmp .next
+.check_enemy_type:
+    cmp byte [enemy_type+si], 1
+    jne .red_enemy
+    mov ax, [enemy_x+di]
+    sub ax, [camera_x]
+    mov bx, [enemy_y+di]
+    mov cx, 14
+    mov dx, 14
+    mov byte [entity_sprite_mirror], 0
+    cmp byte [enemy_dir+si], 1
+    je .koopa_direction_ready
+    mov byte [entity_sprite_mirror], 1
+.koopa_direction_ready:
+    push si
+    mov si, turtle_bitmap
+    call draw_entity_bitmap
+    pop si
+    jmp .next
+.red_enemy:
+    mov ax, [enemy_x+di]
+    sub ax, [camera_x]
+    mov bx, [enemy_y+di]
+    mov cx, 14
+    mov dx, 14
+    mov byte [entity_sprite_mirror], 0
+    push si
+    mov si, goomba_bitmap
+    call draw_entity_bitmap
+    pop si
+.next:
+    inc si
+    jmp .enemy
+.done:
+    cmp byte [item_active], 1
+    jne .shell
+    mov ax, [item_x]
+    sub ax, [camera_x]
+    mov bx, [item_y]
+    mov cx, 12
+    mov dx, 12
+    mov byte [entity_sprite_mirror], 0
+    mov si, mushroom_bitmap
+    call draw_entity_bitmap
+.shell:
+    cmp byte [shell_active], 1
+    jne .exit
+    mov ax, [shell_x]
+    sub ax, [camera_x]
+    mov bx, [shell_y]
+    mov cx, 14
+    mov dx, 8
+    mov byte [entity_sprite_mirror], 0
+    mov si, shell_bitmap
+    call draw_entity_bitmap
+.exit:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; Draw a transparent byte bitmap. AX,BX position; CX,DX size; SI bitmap.
+draw_entity_bitmap:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    push es
+    mov [entity_sprite_x], ax
+    mov [entity_sprite_y], bx
+    mov [entity_sprite_width], cx
+    mov [entity_sprite_height], dx
+    mov [entity_sprite_source], si
+    mov ax, [entity_sprite_x]
+    test ax, 8000h
+    jz .entity_x_nonnegative
+    jmp .entity_done
+.entity_x_nonnegative:
+    cmp ax, 320
+    jb .entity_x_inside
+    jmp .entity_done
+.entity_x_inside:
+    add ax, [entity_sprite_width]
+    cmp ax, 320
+    jbe .entity_x_visible
+    jmp .entity_done
+.entity_x_visible:
+    mov ax, [frame_seg]
+    mov es, ax
+    xor bp, bp
+.entity_row:
+    cmp bp, [entity_sprite_height]
+    jb .entity_row_draw
+    jmp .entity_done
+.entity_row_draw:
+    mov ax, bp
+    mul word [entity_sprite_width]
+    mov si, [entity_sprite_source]
+    add si, ax
+    cmp byte [entity_sprite_mirror], 0
+    je .entity_source_ready
+    mov ax, [entity_sprite_width]
+    dec ax
+    add si, ax
+.entity_source_ready:
+    mov [entity_sprite_row_source], si
+    mov ax, [entity_sprite_y]
+    add ax, bp
+    mov bx, 320
+    mul bx
+    add ax, [entity_sprite_x]
+    mov di, ax
+    mov si, [entity_sprite_row_source]
+    mov cx, [entity_sprite_width]
+.entity_pixel:
+    cmp byte [entity_sprite_mirror], 0
+    jne .entity_pixel_mirror
+    lodsb
+    jmp .entity_pixel_ready
+.entity_pixel_mirror:
+    mov al, [si]
+    dec si
+.entity_pixel_ready:
+    or al, al
+    jz .entity_pixel_transparent
+    mov [es:di], al
+.entity_pixel_transparent:
+    inc di
+    loop .entity_pixel
+    inc bp
+    jmp .entity_row
+.entity_done:
+    pop es
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+entity_sprite_x          dw 0
+entity_sprite_y          dw 0
+entity_sprite_width      dw 0
+entity_sprite_height     dw 0
+entity_sprite_source     dw 0
+entity_sprite_row_source dw 0
+entity_sprite_mirror     db 0
+
+; Flattened Goomba shown briefly after Mario stomps it.
+goomba_flat_bitmap:
+    db 0,0,0,0,0,6,6,6,6,0,0,0,0,0
+    db 0,0,0,6,6,6,6,6,6,6,0,0,0,0
+    db 0,0,6,6,15,1,1,1,15,6,6,0,0,0
+    db 0,6,6,1,15,15,6,6,15,15,1,6,0,0
+    db 0,6,6,6,6,6,6,6,6,6,6,6,0,0
+    db 1,1,1,0,0,0,0,0,0,0,1,1,1,0
+
+; Brown Goomba enemy with eyebrows, eyes and feet.
+goomba_bitmap:
+    db 0,0,0,6,6,6,6,6,6,0,0,0,0,0
+    db 0,0,6,6,6,6,6,6,6,6,0,0,0,0
+    db 0,6,6,6,6,6,6,6,6,6,6,0,0,0
+    db 6,6,6,6,6,6,6,6,6,6,6,6,0,0
+    db 6,6,1,1,6,6,6,6,1,1,6,6,0,0
+    db 6,6,1,15,6,6,6,6,1,15,6,6,0,0
+    db 6,6,1,15,6,6,6,6,1,15,6,6,0,0
+    db 6,6,6,6,14,14,14,14,6,6,6,6,0,0
+    db 0,6,6,14,14,14,14,14,14,6,6,0,0,0
+    db 0,0,6,6,6,6,6,6,6,6,0,0,0,0
+    db 0,0,0,1,1,1,1,1,1,0,0,0,0,0
+    db 0,0,1,1,1,1,1,1,1,1,0,0,0,0
+    db 0,1,1,1,0,0,0,0,1,1,1,0,0,0
+    db 1,1,1,0,0,0,0,0,0,1,1,1,0,0,0
+
+; Green turtle enemy: shell, head, face and feet.
+turtle_bitmap:
+    db 0,0,0,0,0,0,0,0,14,14,0,0,0,0
+    db 0,0,0,0,0,0,0,10,14,14,14,0,0,0
+    db 0,0,0,2,10,10,10,10,14,14,14,0,0,0
+    db 0,0,2,10,10,2,10,10,10,14,14,14,0,0
+    db 0,2,10,10,10,2,10,10,10,10,14,14,14,0
+    db 2,10,10,10,10,10,10,10,10,10,14,14,1,0
+    db 2,10,10,10,10,10,10,10,10,10,14,14,1,0
+    db 2,10,10,10,10,2,10,10,10,10,14,14,14,0
+    db 0,2,10,10,10,10,10,10,10,10,14,14,0,0
+    db 0,0,2,2,2,2,2,2,2,2,14,0,0,0
+    db 0,0,0,14,14,0,0,0,0,14,14,0,0,0
+    db 0,0,0,14,14,0,0,0,0,14,14,0,0,0
+    db 0,0,15,15,0,0,0,0,0,0,15,15,0,0
+    db 0,15,15,15,0,0,0,0,0,0,15,15,15,0
+
+; Green shell shown after a successful stomp.
+shell_bitmap:
+    db 0,0,0,2,10,10,10,10,10,10,2,0,0,0
+    db 0,0,2,10,10,2,10,10,2,10,10,2,0,0
+    db 0,2,10,10,10,10,10,10,10,10,10,10,2,0
+    db 2,10,10,10,10,2,10,10,2,10,10,10,10,2
+    db 2,10,10,10,10,10,10,10,10,10,10,10,10,2
+    db 0,2,10,10,10,10,10,10,10,10,10,10,2,0
+    db 0,0,2,2,2,2,2,2,2,2,2,2,0,0
+    db 0,0,0,0,0,0,0,0,0,0,0,0,0,0
+
+; Red-and-white mushroom power-up sprite.
+mushroom_bitmap:
+    db 0,0,4,4,4,4,4,4,4,4,0,0
+    db 0,4,4,4,15,15,4,4,15,4,4,0
+    db 4,4,15,15,15,15,15,4,4,4,4,4
+    db 4,4,15,15,15,15,15,4,4,4,4,4
+    db 4,4,4,4,4,4,4,4,4,4,4,4
+    db 0,4,4,4,4,4,4,4,4,4,4,0
+    db 0,0,0,15,15,15,15,15,15,0,0,0
+    db 0,0,0,15,14,14,14,14,15,0,0,0
+    db 0,0,0,15,14,14,14,14,15,0,0,0
+    db 0,0,0,15,15,15,15,15,15,0,0,0
+    db 0,0,0,0,0,0,0,0,0,0,0,0
+    db 0,0,0,0,0,0,0,0,0,0,0,0
     pop ax
     mov ax, 4C00h
     int 21h
