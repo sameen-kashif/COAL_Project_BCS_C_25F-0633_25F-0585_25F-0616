@@ -104,3 +104,179 @@ main_loop:
 fatal_exit:
     call clean_exit
 enemy_candidate_x dw 0
+
+
+
+
+
+; Module 12: Coin pickup, question-block rewards and mushroom collection.
+; hit_block changes the working map. award_coin applies the +200 and 100-coin life.
+
+hit_block:
+    push ax
+    push bx
+    push si
+    mov ax, [mario_y]
+    cmp byte [super_form], 1
+    jne .small_head_row
+    sub ax, 33
+    jmp .head_row
+.small_head_row:
+    sub ax, 17
+.head_row:
+    shr ax, 1
+    shr ax, 1
+    shr ax, 1
+    shr ax, 1
+    mov bx, MAP_W
+    mul bx
+    mov bx, [mario_x]
+    add bx, 6
+    shr bx, 1
+    shr bx, 1
+    shr bx, 1
+    shr bx, 1
+    add ax, bx
+    mov si, ax
+    cmp byte [world_map+si], 3
+    je .coin_block
+    cmp byte [world_map+si], 4
+    je .mushroom_block
+    cmp byte [world_map+si], 2
+    jne .done
+    cmp byte [super_form], 1
+    jne .done
+    mov byte [world_map+si], 0
+    mov ax, 50
+    call add_score
+    jmp .done
+.coin_block:
+    mov byte [world_map+si], 5
+    call award_coin
+    jmp .done
+.mushroom_block:
+    mov byte [world_map+si], 5
+    mov byte [item_active], 1
+    mov byte [item_kind], 1
+    mov ax, [mario_x]
+    mov [item_x], ax
+    mov ax, [mario_y]
+    cmp byte [super_form], 1
+    jne .small_spawn
+    sub ax, 44
+    jmp .spawn_y_ready
+.small_spawn:
+    sub ax, 28
+.spawn_y_ready:
+    mov [item_y], ax
+.done:
+    pop si
+    pop bx
+    pop ax
+    ret
+
+update_items:
+    push ax
+    push bx
+    push si
+    xor si, si
+.coin_loop:
+    cmp si, MAP_SIZE
+    jae .mushroom
+    cmp byte [world_map+si], 11
+    jne .coin_next
+    ; World tile overlap with Mario.
+    mov ax, si
+    xor dx, dx
+    mov bx, MAP_W
+    div bx
+    shl ax, 1
+    shl ax, 1
+    shl ax, 1
+    shl ax, 1
+    add ax, 8
+    mov bx, [mario_y]
+    cmp byte [super_form], 1
+    jne .small_coin_top
+    sub bx, 32
+    jmp .coin_top_ready
+.small_coin_top:
+    sub bx, 16
+.coin_top_ready:
+    cmp ax, bx
+    jb .coin_next
+    mov bx, [mario_y]
+    cmp ax, bx
+    ja .coin_next
+    shl dx, 1
+    shl dx, 1
+    shl dx, 1
+    shl dx, 1
+    add dx, 8
+    sub dx, [mario_x]
+    cmp dx, 0FFF8h
+    jl .coin_next
+    cmp dx, 12
+    jg .coin_next
+    mov byte [world_map+si], 0
+    call award_coin
+.coin_next:
+    inc si
+    jmp .coin_loop
+.mushroom:
+    cmp byte [item_active], 1
+    jne .done
+    inc word [item_x]
+    mov ax, [item_x]
+    add ax, 12
+    cmp ax, [mario_x]
+    jbe .done
+    mov ax, [mario_x]
+    add ax, 12
+    cmp ax, [item_x]
+    jbe .done
+    mov ax, [item_y]
+    add ax, 12
+    mov bx, [mario_y]
+    cmp byte [super_form], 1
+    jne .small_mario_top
+    sub bx, 32
+    jmp .mario_top_ready
+.small_mario_top:
+    sub bx, 16
+.mario_top_ready:
+    cmp ax, bx
+    jbe .done
+    mov ax, [item_y]
+    mov bx, [mario_y]
+    cmp ax, bx
+    jae .done
+    mov byte [item_active], 0
+    cmp byte [super_form], 1
+    je .mushroom_score
+    mov byte [super_form], 1
+    mov byte [mario_hp], 2
+.mushroom_score:
+    mov ax, 1000
+    call add_score
+.done:
+    pop si
+    pop bx
+    pop ax
+    ret
+
+award_coin:
+    push ax
+    inc word [mario_coins]
+    mov ax, 200
+    call add_score
+    cmp word [mario_coins], 100
+    jb .done
+    mov word [mario_coins], 0
+    cmp byte [mario_lives], 99
+    jae .done
+    inc byte [mario_lives]
+.done:
+    pop ax
+    ret
+
