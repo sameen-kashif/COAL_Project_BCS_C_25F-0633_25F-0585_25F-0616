@@ -903,3 +903,215 @@ life_remaining db 'LIVES REMAINING:', 0
 lives_zero_message db '0 LIVES REMAINING', 0
 game_over_message db 'GAME OVER', 0
 
+; Module 15: damage, death/life reset, win and clean exit.
+; clean_exit restores IRQ vectors, returns to text mode, frees the frame segment and exits DOS.
+
+reset_level:
+    mov word [mario_x], 32
+    mov word [mario_y], 160
+    mov word [mario_vx], 0
+    mov word [mario_vy], 0
+    mov byte [mario_hp], 1
+    mov byte [super_form], 0
+    mov byte [on_ground], 1
+    mov word [camera_x], 0
+    mov word [game_time], 300
+    mov word [seconds_ticks], 0
+    mov word [invuln_ticks], 0
+    mov byte [enemy_active], 1
+    mov byte [enemy_active+1], 1
+    mov byte [enemy_active+2], 1
+    mov byte [enemy_active+3], 1
+    mov byte [enemy_active+4], 1
+    mov byte [enemy_active+5], 1
+    mov byte [enemy_active+6], 1
+    mov byte [enemy_active+7], 1
+    mov byte [enemy_flattened], 0
+    mov byte [enemy_flattened+1], 0
+    mov byte [enemy_flattened+2], 0
+    mov byte [enemy_flattened+3], 0
+    mov byte [enemy_flattened+4], 0
+    mov byte [enemy_flattened+5], 0
+    mov byte [enemy_flattened+6], 0
+    mov byte [enemy_flattened+7], 0
+    mov byte [enemy_falling], 0
+    mov byte [enemy_falling+1], 0
+    mov byte [enemy_falling+2], 0
+    mov byte [enemy_falling+3], 0
+    mov byte [enemy_falling+4], 0
+    mov byte [enemy_falling+5], 0
+    mov byte [enemy_falling+6], 0
+    mov byte [enemy_falling+7], 0
+    mov byte [enemy_fall_timer], 0
+    mov byte [enemy_fall_timer+1], 0
+    mov byte [enemy_fall_timer+2], 0
+    mov byte [enemy_fall_timer+3], 0
+    mov byte [enemy_fall_timer+4], 0
+    mov byte [enemy_fall_timer+5], 0
+    mov byte [enemy_fall_timer+6], 0
+    mov byte [enemy_fall_timer+7], 0
+    mov word [enemy_fall_vy], 0
+    mov word [enemy_fall_vy+2], 0
+    mov word [enemy_fall_vy+4], 0
+    mov word [enemy_fall_vy+6], 0
+    mov word [enemy_fall_vy+8], 0
+    mov word [enemy_fall_vy+10], 0
+    mov word [enemy_fall_vy+12], 0
+    mov word [enemy_fall_vy+14], 0
+    mov byte [enemy_flat_timer], 0
+    mov byte [enemy_flat_timer+1], 0
+    mov byte [enemy_flat_timer+2], 0
+    mov byte [enemy_flat_timer+3], 0
+    mov byte [enemy_flat_timer+4], 0
+    mov byte [enemy_flat_timer+5], 0
+    mov byte [enemy_flat_timer+6], 0
+    mov byte [enemy_flat_timer+7], 0
+    mov word [enemy_x], 260
+    mov word [enemy_x+2], 500
+    mov word [enemy_x+4], 448
+    mov word [enemy_x+6], 624
+    mov word [enemy_x+8], 800
+    mov word [enemy_x+10], 832
+    mov word [enemy_x+12], 200
+    mov word [enemy_x+14], 320
+    mov word [enemy_y], 144
+    mov word [enemy_y+2], 144
+    mov word [enemy_y+4], 144
+    mov word [enemy_y+6], 144
+    mov word [enemy_y+8], 144
+    mov word [enemy_y+10], 144
+    mov word [enemy_y+12], 144
+    mov word [enemy_y+14], 144
+    mov byte [enemy_dir], 1
+    mov byte [enemy_dir+1], 0FFh
+    mov byte [enemy_dir+2], 1
+    mov byte [enemy_dir+3], 0FFh
+    mov byte [enemy_dir+4], 1
+    mov byte [enemy_dir+5], 1
+    mov byte [enemy_dir+6], 0FFh
+    mov byte [enemy_dir+7], 1
+    mov byte [enemy_type], 0
+    mov byte [enemy_type+1], 1
+    mov byte [enemy_type+2], 0
+    mov byte [enemy_type+3], 0
+    mov byte [enemy_type+4], 0
+    mov byte [enemy_type+5], 1
+    mov byte [enemy_type+6], 0
+    mov byte [enemy_type+7], 1
+    mov byte [item_active], 0
+    mov byte [shell_active], 0
+    mov word [shell_x], 0
+    mov word [shell_y], 150
+    mov byte [shell_falling], 0
+    mov byte [shell_fall_timer], 0
+    mov word [shell_fall_vy], 0
+    mov byte [shell_dir], 1
+    mov byte [shell_grace], 0
+    ret
+
+new_game:
+    mov byte [mario_lives], 3
+    mov word [mario_coins], 0
+    mov word [mario_score_lo], 0
+    mov word [mario_score_hi], 0
+    call initialize_level
+    call reset_level
+    ret
+
+hurt_player:
+    cmp byte [super_form], 1
+    jne begin_death
+    mov byte [super_form], 0
+    mov byte [mario_hp], 1
+    mov word [invuln_ticks], 36
+    ret
+
+begin_death:
+    cmp byte [game_state], STATE_DYING
+    je .done
+    mov byte [game_state], STATE_DYING
+    mov word [death_ticks], 0
+.done:
+    ret
+
+finish_death:
+    dec byte [mario_lives]
+    cmp byte [mario_lives], 0
+    je .game_over
+    mov word [death_ticks], 0
+    mov byte [game_state], STATE_LIFE
+    ret
+.game_over:
+    mov byte [game_state], STATE_OVER
+    ret
+
+check_flag:
+    cmp word [mario_x], 920
+    jb .done
+    mov byte [game_state], STATE_WIN
+    ; High flag contact gives 5000; low contact gives 100 style points.
+    mov ax, [mario_y]
+    cmp ax, 112
+    ja .low_flag
+    mov ax, 5000
+    jmp .flag_score
+.low_flag:
+    mov ax, 100
+.flag_score:
+    call add_score
+    ; Add remaining-time bonus (50 points/second).
+    mov ax, [game_time]
+    mov bx, 50
+    mul bx
+    ; Saturate the extra time award to the 16-bit AddScore input.
+    or dx, dx
+    jz .time_bonus
+    mov ax, 0FFFFh
+.time_bonus:
+    call add_score
+.done:
+    ret
+
+clean_exit:
+    push ax
+    push dx
+    push ds
+    ; Restore original IRQ vectors even when initialization failed part-way.
+    push cs
+    pop ds
+    cmp word [old08_seg], 0
+    je .skip08
+    mov dx, [old08_off]
+    mov ax, [old08_seg]
+    mov ds, ax
+    mov ax, 2508h
+    int 21h
+    push cs
+    pop ds
+.skip08:
+    cmp word [old09_seg], 0
+    je .video
+    mov dx, [old09_off]
+    mov ax, [old09_seg]
+    mov ds, ax
+    mov ax, 2509h
+    int 21h
+    push cs
+    pop ds
+.video:
+    mov ax, 0003h
+    int 10h
+    mov ax, [frame_seg]
+    or ax, ax
+    jz .exit
+    mov es, ax
+    mov ah, 49h
+    int 21h
+.exit:
+    pop ds
+    pop dx
+    pop ax
+    mov ax, 4C00h
+    int 21h
+
+program_end:
