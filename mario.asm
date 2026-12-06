@@ -3285,3 +3285,76 @@ coin_bitmap:
 
 
 
+    ; Module 5: Allocate a 64 KB off-screen segment and copy one frame to VGA.
+; reserve_frame_memory preserves registers and reports carry on DOS allocation error.
+; present_frame uses REP MOVSW and preserves caller registers.
+
+reserve_frame_memory:
+    push ax
+    push bx
+    push es
+    mov ax, cs
+    mov es, ax
+    mov bx, program_end
+    add bx, 271
+    mov cl, 4
+    shr bx, cl
+    mov ah, 4Ah
+    int 21h
+    jc .error
+    mov bx, 1000h
+    mov ah, 48h
+    int 21h
+    jc .error
+    mov [frame_seg], ax
+    clc
+    jmp .done
+.error:
+    stc
+.done:
+    pop es
+    pop bx
+    pop ax
+    ret
+
+clear_frame:
+    push ax
+    push cx
+    push di
+    push es
+    mov ax, [frame_seg]
+    mov es, ax
+    xor di, di
+    xor ax, ax
+    mov cx, 32000
+    rep stosw
+    pop es
+    pop di
+    pop cx
+    pop ax
+    ret
+
+present_frame:
+    push ax
+    push cx
+    push ds
+    push es
+    push si
+    push di
+    mov ax, [frame_seg]
+    mov ds, ax
+    mov ax, 0A000h
+    mov es, ax
+    xor si, si
+    xor di, di
+    mov cx, 32000
+    rep movsw
+    push cs
+    pop ds
+    pop di
+    pop si
+    pop es
+    pop ds
+    pop cx
+    pop ax
+    ret
