@@ -1839,6 +1839,395 @@ is_solid_tile:
 .no:
     clc
     ret
+; Module 11: Goomba / Koopa walking, stomp detection and shell behaviour.
+; update_enemies changes world coordinates and checks Mario overlap.
+
+update_enemies:
+    push ax
+    push bx
+    push cx
+    push si
+    push di
+    xor si, si
+.loop:
+    cmp si, 8
+    jb .enemy_step
+    jmp .shell
+.enemy_step:
+    cmp byte [enemy_active+si], 0
+    jne .active_enemy
+    jmp .next
+.active_enemy:
+    cmp byte [enemy_falling+si], 1
+    jne .check_flattened
+    jmp .falling_enemy
+.check_flattened:
+    cmp byte [enemy_flattened+si], 1
+    jne .walking_enemy
+    cmp byte [enemy_flat_timer+si], 0
+    je .remove_flat_goomba
+    dec byte [enemy_flat_timer+si]
+    jnz .flat_goomba_wait
+.remove_flat_goomba:
+    mov byte [enemy_active+si], 0
+    mov byte [enemy_flattened+si], 0
+    jmp .next
+.flat_goomba_wait:
+    jmp .next
+.falling_enemy:
+    mov di, si
+    shl di, 1
+    add word [enemy_fall_vy+di], 0080h
+    cmp word [enemy_fall_vy+di], 0600h
+    jbe .fall_velocity_ready
+    mov word [enemy_fall_vy+di], 0600h
+.fall_velocity_ready:
+    mov ax, [enemy_fall_vy+di]
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    add [enemy_y+di], ax
+    dec byte [enemy_fall_timer+si]
+    jz .fall_expired
+    jmp .next
+.fall_expired:
+    mov byte [enemy_active+si], 0
+    mov byte [enemy_falling+si], 0
+    jmp .next
+.walking_enemy:
+    mov di, si
+    shl di, 1
+    mov ax, [enemy_x+di]
+    cmp byte [enemy_dir+si], 1
+    jne .move_left
+    inc ax
+    cmp ax, 944
+    jb .check_right_obstacle
+    jmp .turn_left
+.check_right_obstacle:
+    mov [enemy_candidate_x], ax
+    mov bx, ax
+    add bx, 14
+    mov ax, [enemy_y+di]
+    add ax, 7
+    push si
+    call get_tile
+    call is_solid_tile
+    pop si
+    jnc .right_path_clear
+    jmp .turn_left
+.right_path_clear:
+    mov ax, [enemy_candidate_x]
+    jmp .save
+.turn_left:
+    mov byte [enemy_dir+si], 0FFh
+    mov ax, [enemy_x+di]
+    jmp .save
+.move_left:
+    dec ax
+    cmp ax, 8
+    ja .check_left_obstacle
+    jmp .turn_right
+.check_left_obstacle:
+    mov [enemy_candidate_x], ax
+    mov bx, ax
+    mov ax, [enemy_y+di]
+    add ax, 7
+    push si
+    call get_tile
+    call is_solid_tile
+    pop si
+    jnc .left_path_clear
+    jmp .turn_right
+.left_path_clear:
+    mov ax, [enemy_candidate_x]
+    jmp .save
+.turn_right:
+    mov byte [enemy_dir+si], 1
+    mov ax, [enemy_x+di]
+.save:
+    mov [enemy_x+di], ax
+    ; Check the tile beneath the enemy after moving; missing ground starts a fall.
+    push ax
+    mov bx, [enemy_x+di]
+    add bx, 7
+    mov ax, [enemy_y+di]
+    add ax, 16
+    push si
+    call get_tile
+    call is_solid_tile
+    pop si
+    pop ax
+    jc .enemy_has_ground
+    mov byte [enemy_falling+si], 1
+    mov byte [enemy_fall_timer+si], 18
+    mov di, si
+    shl di, 1
+    mov word [enemy_fall_vy+di], 0
+.enemy_has_ground:
+    ; A simple 14 by 14 overlap test against Mario's 12 by 16 hitbox.
+    mov bx, [mario_x]
+    add bx, 12
+    cmp ax, bx
+    jb .enemy_horizontal_overlap
+    jmp .next
+.enemy_horizontal_overlap:
+    mov bx, ax
+    add bx, 14
+    mov cx, [mario_x]
+    cmp bx, cx
+    ja .enemy_vertical_overlap
+    jmp .next
+.enemy_vertical_overlap:
+    ; Check vertical hitbox overlap before deciding on damage or a stomp.
+    mov ax, [mario_y]
+    mov bx, [enemy_y+di]
+    cmp ax, bx
+    ja .enemy_body_overlap
+    jmp .next
+.enemy_body_overlap:
+    mov cx, ax
+    cmp byte [super_form], 1
+    jne .small_mario_height
+    sub cx, 32
+    jmp .mario_height_ready
+.small_mario_height:
+    sub cx, 16
+.mario_height_ready:
+    mov bx, [enemy_y+di]
+    add bx, 14
+    cmp cx, bx
+    jb .enemy_vertical_overlap_ok
+    jmp .next
+.enemy_vertical_overlap_ok:
+    ; Only stomp while falling and when Mario reaches the enemy from above.
+    cmp word [mario_vy], 0
+    jle .hurt
+    mov bx, [enemy_y+di]
+    add bx, 4
+    cmp ax, bx
+    ja .hurt
+    cmp byte [enemy_type+si], 1
+    je .stomp_koopa
+    mov byte [enemy_flattened+si], 1
+    mov byte [enemy_flat_timer+si], 54
+    jmp .stomp_bounce
+.stomp_koopa:
+    mov byte [enemy_active+si], 0
+    mov byte [shell_active], 1
+    mov byte [shell_dir], 0
+    mov byte [shell_grace], 8
+    mov ax, [enemy_x+di]
+    mov [shell_x], ax
+    mov word [shell_y], 150
+    mov byte [shell_falling], 0
+    mov byte [shell_fall_timer], 0
+    mov word [shell_fall_vy], 0
+.stomp_bounce:
+    mov word [mario_vy], 0FD00h
+.stomp_points:
+    mov ax, 100
+    xor cx, cx
+    mov cl, [stomp_chain]
+    cmp cl, 6
+    jbe .chain_scale
+    mov cl, 6
+.chain_scale:
+    jcxz .award_stomp
+.scale_again:
+    shl ax, 1
+    loop .scale_again
+.award_stomp:
+    call add_score
+    cmp byte [stomp_chain], 6
+    jae .next
+    inc byte [stomp_chain]
+    jmp .next
+.hurt:
+    cmp word [invuln_ticks], 0
+    jne .next
+    call hurt_player
+.next:
+    inc si
+    jmp .loop
+.shell:
+    cmp byte [shell_active], 1
+    je .shell_active
+    jmp .done
+.shell_active:
+    cmp byte [shell_grace], 0
+    je .shell_player
+    dec byte [shell_grace]
+.shell_player:
+    mov ax, [shell_x]
+    mov bx, [mario_x]
+    add bx, 12
+    cmp ax, bx
+    jae .shell_move
+    add ax, 14
+    cmp ax, [mario_x]
+    jbe .shell_move
+    ; Check overlap against the shell's current vertical position.
+    mov bx, [mario_y]
+    mov ax, [shell_y]
+    cmp bx, ax
+    ja .shell_mario_not_above
+    jmp .shell_move
+.shell_mario_not_above:
+    mov cx, bx
+    cmp byte [super_form], 1
+    jne .small_shell_mario
+    sub cx, 32
+    jmp .shell_height_ready
+.small_shell_mario:
+    sub cx, 16
+.shell_height_ready:
+    mov ax, [shell_y]
+    add ax, 8
+    cmp cx, ax
+    jb .shell_vertical_overlap
+    jmp .shell_move
+.shell_vertical_overlap:
+    cmp byte [shell_dir], 0
+    jne .shell_damage
+    cmp byte [facing_right], 0
+    je .kick_left
+    mov byte [shell_dir], 1
+    jmp .kicked
+.kick_left:
+    mov byte [shell_dir], 0FFh
+.kicked:
+    mov byte [shell_grace], 8
+    mov ax, 400
+    call add_score
+    jmp .shell_move
+.shell_damage:
+    cmp byte [shell_grace], 0
+    jne .shell_move
+    cmp word [invuln_ticks], 0
+    jne .shell_move
+    call hurt_player
+.shell_move:
+    ; Move horizontally and reverse when the shell meets a solid tile.
+    cmp byte [shell_dir], 1
+    je .shell_try_right
+    cmp byte [shell_dir], 0FFh
+    jne .shell_support_check
+.shell_try_left:
+    mov ax, [shell_x]
+    cmp ax, 3
+    jb .shell_bounce_right
+    sub ax, 3
+    mov [shell_candidate_x], ax
+    mov bx, ax
+    mov ax, [shell_y]
+    add ax, 4
+    push si
+    call get_tile
+    call is_solid_tile
+    pop si
+    jc .shell_bounce_right
+    mov ax, [shell_candidate_x]
+    mov [shell_x], ax
+    jmp .shell_support_check
+.shell_bounce_right:
+    mov byte [shell_dir], 1
+    jmp .shell_support_check
+.shell_try_right:
+    mov ax, [shell_x]
+    add ax, 3
+    cmp ax, 946
+    ja .shell_bounce_left
+    mov [shell_candidate_x], ax
+    mov bx, ax
+    add bx, 13
+    mov ax, [shell_y]
+    add ax, 4
+    push si
+    call get_tile
+    call is_solid_tile
+    pop si
+    jc .shell_bounce_left
+    mov ax, [shell_candidate_x]
+    mov [shell_x], ax
+    jmp .shell_support_check
+.shell_bounce_left:
+    mov byte [shell_dir], 0FFh
+    jmp .shell_support_check
+.shell_support_check:
+    ; Check below the shell so it drops when its center passes over a pit.
+    cmp byte [shell_falling], 1
+    je .shell_fall_step
+    mov bx, [shell_x]
+    add bx, 7
+    mov ax, [shell_y]
+    add ax, 10
+    push si
+    call get_tile
+    call is_solid_tile
+    pop si
+    jc .shell_supported
+    mov byte [shell_falling], 1
+    mov byte [shell_fall_timer], 18
+    mov word [shell_fall_vy], 0
+.shell_supported:
+    cmp byte [shell_falling], 1
+    jne .shell_hits
+.shell_fall_step:
+    add word [shell_fall_vy], 0080h
+    cmp word [shell_fall_vy], 0600h
+    jbe .shell_fall_velocity_ready
+    mov word [shell_fall_vy], 0600h
+.shell_fall_velocity_ready:
+    mov ax, [shell_fall_vy]
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    add [shell_y], ax
+    dec byte [shell_fall_timer]
+    jz .shell_fall_expired
+    jmp .shell_hits
+.shell_fall_expired:
+    mov byte [shell_active], 0
+    mov byte [shell_falling], 0
+    jmp .done
+.shell_hits:
+    xor si, si
+.shell_loop:
+    cmp si, 8
+    jae .done
+    cmp byte [enemy_active+si], 0
+    je .shell_next
+    mov di, si
+    shl di, 1
+    mov ax, [enemy_x+di]
+    mov bx, [shell_x]
+    add bx, 14
+    cmp ax, bx
+    jae .shell_next
+    mov byte [enemy_active+si], 0
+    mov ax, 500
+    call add_score
+.shell_next:
+    inc si
+    jmp .shell_loop
+.done:
+    pop di
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
     pop cx
     pop bx
     pop ax
