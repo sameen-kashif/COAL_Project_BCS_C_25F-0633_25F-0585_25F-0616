@@ -1592,3 +1592,133 @@ mushroom_bitmap:
     int 21h
 
 program_end:
+; Module 9: Horizontal acceleration, friction, 8.8 vertical velocity and jumping.
+; update_physics reads arrows or WASD (A=1Eh, D=20h, W=11h); S brakes. Shift runs; Space also jumps.
+
+update_physics:
+    push ax
+    push bx
+    push cx
+    cmp byte [key_state+04Bh], 0
+    jne .left
+    cmp byte [key_state+01Eh], 0
+    je .right
+.left:
+    mov byte [facing_right], 0
+    mov ax, [mario_vx]
+    sub ax, 0020h
+    cmp byte [key_state+02Ah], 0
+    je .walk_left_limit
+    cmp ax, 0FD00h
+    jae .save_left
+    mov ax, 0FD00h
+    jmp .save_left
+.walk_left_limit:
+    cmp ax, 0FE00h
+    jae .save_left
+    mov ax, 0FE00h
+.save_left:
+    mov [mario_vx], ax
+    jmp .vertical
+.right:
+    cmp byte [key_state+04Dh], 0
+    jne .move_right
+    cmp byte [key_state+20h], 0
+    je .brake
+.move_right:
+    mov byte [facing_right], 1
+    mov ax, [mario_vx]
+    add ax, 0020h
+    cmp byte [key_state+02Ah], 0
+    jne .run_right_limit
+    cmp ax, 0200h
+    jbe .write_vx
+    mov ax, 0200h
+    jmp .write_vx
+.run_right_limit:
+    cmp ax, 0300h
+    jbe .write_vx
+    mov ax, 0300h
+.write_vx:
+    mov [mario_vx], ax
+    jmp .vertical
+.brake:
+    cmp byte [key_state+01Fh], 0
+    je .friction
+    mov word [mario_vx], 0
+    jmp .vertical
+.friction:
+    mov ax, [mario_vx]
+    or ax, ax
+    jz .vertical
+    test ax, 8000h
+    jnz .friction_left
+    sub ax, 0010h
+    jnc .friction_save
+    xor ax, ax
+    jmp .friction_save
+.friction_left:
+    add ax, 0010h
+    js .friction_save
+    xor ax, ax
+.friction_save:
+    mov [mario_vx], ax
+.vertical:
+    cmp byte [key_state+39h], 0
+    jne .jump_check
+    cmp byte [key_state+11h], 0
+    je .jump_cut
+.jump_check:
+    cmp byte [on_ground], 1
+    jne .jump_cut
+    mov word [mario_vy], 0FA80h
+    mov byte [on_ground], 0
+.jump_cut:
+    cmp byte [key_state+39h], 0
+    jne .gravity
+    cmp byte [key_state+11h], 0
+    jne .gravity
+    cmp word [mario_vy], 0
+    jge .gravity
+    cmp word [mario_vy], 0FE00h
+    jge .gravity
+    mov word [mario_vy], 0FE00h
+.gravity:
+    mov ax, [mario_vy]
+    add ax, 0040h
+    cmp ax, 0400h
+    jle .vy_save
+    mov ax, 0400h
+.vy_save:
+    mov [mario_vy], ax
+    ; Keep positions in whole pixels; velocity high byte is signed pixel delta.
+    mov ax, [mario_vx]
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    add [mario_x], ax
+    mov ax, [mario_vy]
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    sar ax, 1
+    add [mario_y], ax
+    call collide_world
+    call update_camera
+    cmp word [invuln_ticks], 0
+    je .done
+    dec word [invuln_ticks]
+.done:
+    pop cx
+    pop bx
+    pop ax
+    ret
