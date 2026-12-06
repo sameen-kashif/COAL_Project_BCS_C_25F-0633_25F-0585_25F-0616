@@ -2233,3 +2233,1055 @@ update_enemies:
     pop ax
     ret
 
+
+    ; Module 3: 60 by 12 tile map and level drawing.
+; Codes: 0 sky, 1 ground, 2 brick, 3 coin block, 4 mushroom block, 5 used, 6-9 pipes, 10 stair, 11 coin, 12 flag, 13 black end tile, 14 brown end tile.
+; initialize_level builds the working map; draw_level paints visible tiles.
+
+initialize_level:
+    push ax
+    push bx
+    push cx
+    push di
+    mov di, world_map
+    mov cx, MAP_SIZE
+    xor al, al
+    rep stosb
+    ; Ground rows, with later cutouts for fall/death gameplay.
+    mov bx, 600
+    mov cx, 120
+.ground:
+    mov byte [world_map+bx], 1
+    inc bx
+    loop .ground
+    ; Two-tile pit three tiles ahead of Mario start.
+    mov byte [world_map+605], 0
+    mov byte [world_map+606], 0
+    mov byte [world_map+665], 0
+    mov byte [world_map+666], 0
+    ; Two-tile pit after the second pipe.
+    mov byte [world_map+647], 0
+    mov byte [world_map+648], 0
+    mov byte [world_map+707], 0
+    mov byte [world_map+708], 0
+    ; Platforms, blocks, pipes, coins and stairs.
+    mov byte [world_map+246], 2
+    mov byte [world_map+247], 2
+    mov byte [world_map+248], 11
+    mov byte [world_map+249], 2
+    ; Question blocks and rewards.
+    mov byte [world_map+370], 4
+    ; The mushroom at row 6 is early in the level; these additions stay jump-reachable.
+    mov byte [world_map+374], 3
+    mov byte [world_map+376], 0
+    mov byte [world_map+378], 3
+    ; Brick groups between the pipes and after the second pipe, each with a coin block.
+    mov byte [world_map+391], 2
+    mov byte [world_map+392], 2
+    mov byte [world_map+393], 4
+    mov byte [world_map+394], 2
+    mov byte [world_map+395], 2
+    mov byte [world_map+409], 0
+    mov byte [world_map+410], 2
+    mov byte [world_map+411], 3
+    mov byte [world_map+412], 2
+    mov byte [world_map+413], 0
+    mov byte [world_map+371], 2
+    mov byte [world_map+490], 11
+    mov byte [world_map+491], 11
+    ; Seven more free coins: two above each pit and three above the raised brick group.
+    mov byte [world_map+485], 11
+    mov byte [world_map+486], 11
+    mov byte [world_map+527], 11
+    mov byte [world_map+528], 11
+    mov byte [world_map+331], 11
+    mov byte [world_map+332], 11
+    mov byte [world_map+333], 11
+    ; Three-tile pipe at columns 24-25, rows 7-9.
+    mov byte [world_map+444], 6
+    mov byte [world_map+445], 7
+    mov byte [world_map+504], 8
+    mov byte [world_map+505], 9
+    mov byte [world_map+564], 8
+    mov byte [world_map+565], 9
+    ; Two-tile pipe at columns 43-44, rows 8-9.
+    mov byte [world_map+523], 6
+    mov byte [world_map+524], 7
+    mov byte [world_map+583], 8
+    mov byte [world_map+584], 9
+    ; Four ascending stair steps, rising one tile at each column.
+    mov byte [world_map+593], 10
+    mov byte [world_map+594], 10
+    mov byte [world_map+595], 10
+    mov byte [world_map+596], 10
+    mov byte [world_map+534], 10
+    mov byte [world_map+535], 10
+    mov byte [world_map+536], 10
+    mov byte [world_map+475], 10
+    mov byte [world_map+476], 10
+    mov byte [world_map+416], 10
+    ; Flag top sits at row 2; the base tile below leaves seven visible pole tiles.
+    mov byte [world_map+178], 12
+    mov byte [world_map+598], 10
+    ; Three-tile end column after the flag: brown, brown, black at ground level.
+    mov byte [world_map+479], 14
+    mov byte [world_map+539], 14
+    mov byte [world_map+599], 13
+    pop di
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; GetTile: BX=x pixels, AX=y pixels. Returns AL=tile, out-of-range is solid.
+get_tile:
+    shr bx, 1
+    shr bx, 1
+    shr bx, 1
+    shr bx, 1
+    shr ax, 1
+    shr ax, 1
+    shr ax, 1
+    shr ax, 1
+    cmp bx, MAP_W
+    jae .solid
+    cmp ax, MAP_H
+    jae .solid
+    mov cx, MAP_W
+    mul cx
+    add ax, bx
+    mov si, ax
+    mov al, [world_map+si]
+    ret
+.solid:
+    mov al, 1
+    ret
+
+; Fill the gameplay viewport with sky and place clouds every 80 world pixels.
+draw_sky_and_clouds:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov ax, 0
+    mov bx, 0
+    mov cx, 320
+    mov dx, 200
+    mov si, 9
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    ; Continue the dirt to the bottom edge so sky never shows below the floor.
+    mov ax, 0
+    mov bx, 192
+    mov cx, 320
+    mov dx, 8
+    mov si, 6
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov ax, 8
+.bottom_dirt_fleck:
+    mov bx, 195
+    call draw_ground_fleck
+    add ax, 32
+    cmp ax, 320
+    jb .bottom_dirt_fleck
+    ; Keep the two pits open through the bottom eight-pixel dirt strip.
+    mov ax, 80
+    sub ax, [camera_x]
+    mov bx, 192
+    mov cx, 32
+    mov dx, 8
+    mov si, 9
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    mov ax, 752
+    sub ax, [camera_x]
+    mov bx, 192
+    mov cx, 32
+    mov dx, 8
+    mov si, 9
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    ; Background bushes stay anchored to the world and are covered by foreground tiles.
+    mov ax, 120
+    sub ax, [camera_x]
+    mov bx, 142
+    call draw_bush_shape
+    mov ax, 560
+    sub ax, [camera_x]
+    mov bx, 142
+    call draw_bush_shape
+    mov ax, 816
+    sub ax, [camera_x]
+    mov bx, 142
+    call draw_bush_shape
+    mov word [cloud_world_x], 40
+    mov byte [cloud_index], 0
+.cloud_loop:
+    cmp word [cloud_world_x], 960
+    jae .clouds_done
+    mov ax, [cloud_world_x]
+    sub ax, [camera_x]
+    cmp ax, 320
+    jae .next_cloud
+    mov bx, 30
+    test byte [cloud_index], 1
+    jz .cloud_y_ready
+    mov bx, 54
+.cloud_y_ready:
+    call draw_cloud_shape
+.next_cloud:
+    add word [cloud_world_x], 160
+    inc byte [cloud_index]
+    jmp .cloud_loop
+.clouds_done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; Draw a rounded green bush at AX,BX; ground and characters render in front of it.
+draw_bush_shape:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    mov [bush_draw_x], ax
+    mov [bush_draw_y], bx
+    ; Broad lower foliage.
+    mov ax, [bush_draw_x]
+    mov bx, [bush_draw_y]
+    add bx, 9
+    mov cx, 30
+    mov dx, 9
+    mov si, 2
+    call draw_tile_rect
+    ; Rounded upper left and right lobes.
+    mov ax, [bush_draw_x]
+    add ax, 4
+    mov bx, [bush_draw_y]
+    add bx, 4
+    mov cx, 22
+    mov dx, 7
+    mov si, 2
+    call draw_tile_rect
+    ; Top lobe.
+    mov ax, [bush_draw_x]
+    add ax, 10
+    mov bx, [bush_draw_y]
+    mov cx, 12
+    mov dx, 7
+    mov si, 2
+    call draw_tile_rect
+    ; Small bright-green pixel highlights.
+    mov ax, [bush_draw_x]
+    add ax, 11
+    mov bx, [bush_draw_y]
+    add bx, 2
+    mov cx, 7
+    mov dx, 2
+    mov si, 10
+    call draw_tile_rect
+    mov ax, [bush_draw_x]
+    add ax, 5
+    mov bx, [bush_draw_y]
+    add bx, 7
+    mov cx, 3
+    mov dx, 2
+    mov si, 10
+    call draw_tile_rect
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+; Draw a chunky white cloud at AX,BX.
+draw_cloud_shape:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov [cloud_draw_x], ax
+    mov [cloud_draw_y], bx
+    mov ax, [cloud_draw_x]
+    add ax, 3
+    mov bx, [cloud_draw_y]
+    add bx, 7
+    mov cx, 30
+    mov dx, 8
+    mov si, 15
+    call draw_tile_rect
+    mov ax, [cloud_draw_x]
+    add ax, 6
+    mov bx, [cloud_draw_y]
+    add bx, 4
+    mov cx, 10
+    mov dx, 8
+    mov si, 15
+    call draw_tile_rect
+    mov ax, [cloud_draw_x]
+    add ax, 13
+    mov bx, [cloud_draw_y]
+    mov cx, 13
+    mov dx, 12
+    mov si, 15
+    call draw_tile_rect
+    mov ax, [cloud_draw_x]
+    add ax, 23
+    mov bx, [cloud_draw_y]
+    add bx, 5
+    mov cx, 10
+    mov dx, 8
+    mov si, 15
+    call draw_tile_rect
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+cloud_world_x dw 0
+cloud_draw_x  dw 0
+cloud_draw_y  dw 0
+cloud_index   db 0
+bush_draw_x  dw 0
+bush_draw_y  dw 0
+
+draw_level:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    mov si, [camera_x]
+    shr si, 1
+    shr si, 1
+    shr si, 1
+    shr si, 1
+    mov di, si
+    xor bp, bp
+.row:
+    xor cx, cx
+.col:
+    mov ax, bp
+    mov bx, MAP_W
+    mul bx
+    add ax, di
+    add ax, cx
+    cmp ax, MAP_SIZE
+    jb .tile_index_valid
+    jmp .next_col
+.tile_index_valid:
+    mov bx, ax
+    mov al, [world_map+bx]
+    mov [tile_draw_type], al
+    or al, al
+    jnz .tile_nonzero
+    jmp .next_col
+.tile_nonzero:
+    mov si, 7
+    cmp al, 1
+    jne .tile_color
+    mov si, 6
+.tile_color:
+    mov bx, cx
+    shl bx, 1
+    shl bx, 1
+    shl bx, 1
+    shl bx, 1
+    mov dx, [camera_x]
+    and dx, 15
+    sub bx, dx
+    mov ax, bp
+    shl ax, 1
+    shl ax, 1
+    shl ax, 1
+    shl ax, 1
+    mov [tile_draw_x], bx
+    mov [tile_draw_y], ax
+    mov ax, di
+    add ax, cx
+    mov [tile_world_col], ax
+    mov [tile_world_row], bp
+    mov ax, [tile_draw_y]
+    mov bx, [tile_draw_x]
+    cmp byte [tile_draw_type], 11
+    jne .check_flag_tile
+    call draw_coin_tile
+    jmp .next_col
+.check_flag_tile:
+    cmp byte [tile_draw_type], 12
+    jne .check_pipe_tile
+    call draw_flagpole
+    jmp .next_col
+.check_pipe_tile:
+    cmp byte [tile_draw_type], 2
+    jb .draw_regular_tile
+    cmp byte [tile_draw_type], 5
+    ja .check_pipe_types
+    call draw_block_tile
+    jmp .next_col
+.check_pipe_types:
+    cmp byte [tile_draw_type], 6
+    jb .draw_regular_tile
+    cmp byte [tile_draw_type], 9
+    ja .check_stairs
+    call draw_pipe_tile
+    jmp .next_col
+.check_stairs:
+    cmp byte [tile_draw_type], 10
+    jne .check_end_column_tiles
+    call draw_stair_tile
+    jmp .next_col
+.check_end_column_tiles:
+    cmp byte [tile_draw_type], 13
+    jb .draw_regular_tile
+    cmp byte [tile_draw_type], 14
+    ja .draw_regular_tile
+    call draw_end_column_tile
+    jmp .next_col
+.draw_regular_tile:
+    push si
+    push word 16
+    push word 16
+    push ax
+    push bx
+    call draw_rect
+    cmp byte [tile_draw_type], 1
+    jne .next_col
+    call draw_ground_details
+.next_col:
+    inc cx
+    cmp cx, 22
+    jb .col
+    inc bp
+    cmp bp, 12
+    jb .row
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; Ground tile details: green surface on the top ground row and dirt flecks.
+draw_ground_details:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    cmp word [tile_world_row], 10
+    jne .flecks
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 16
+    mov dx, 3
+    push word 2
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+.flecks:
+    test word [tile_world_col], 1
+    jnz .alternate_flecks
+    mov ax, [tile_draw_x]
+    add ax, 3
+    mov bx, [tile_draw_y]
+    add bx, 6
+    call draw_ground_fleck
+    mov ax, [tile_draw_x]
+    add ax, 10
+    mov bx, [tile_draw_y]
+    add bx, 11
+    call draw_ground_fleck
+    jmp .ground_details_done
+.alternate_flecks:
+    mov ax, [tile_draw_x]
+    add ax, 7
+    mov bx, [tile_draw_y]
+    add bx, 9
+    call draw_ground_fleck
+    mov ax, [tile_draw_x]
+    add ax, 12
+    mov bx, [tile_draw_y]
+    add bx, 4
+    call draw_ground_fleck
+.ground_details_done:
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; Draw a 2 by 2 dark dirt pixel at AX,BX.
+draw_ground_fleck:
+    mov cx, 2
+    mov dx, 2
+    push word 4
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    ret
+
+; Draw a coin pickup centered in its map tile.
+draw_coin_tile:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    mov byte [entity_sprite_mirror], 0
+    mov ax, [tile_draw_x]
+    add ax, 4
+    mov bx, [tile_draw_y]
+    add bx, 2
+    mov cx, 8
+    mov dx, 12
+    mov si, coin_bitmap
+    call draw_entity_bitmap
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+
+; Draw an empty brown block or an active question block.
+draw_block_tile:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    cmp byte [tile_draw_type], 2
+    je .brick_block
+    jmp .other_block
+.brick_block:
+    ; Brick base with dark border.
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 16
+    mov dx, 16
+    mov si, 4
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 1
+    mov bx, [tile_draw_y]
+    add bx, 1
+    mov cx, 14
+    mov dx, 14
+    mov si, 6
+    call draw_tile_rect
+    ; Horizontal mortar seam.
+    mov ax, [tile_draw_x]
+    add ax, 1
+    mov bx, [tile_draw_y]
+    add bx, 7
+    mov cx, 14
+    mov dx, 2
+    mov si, 4
+    call draw_tile_rect
+    ; Staggered vertical seams on alternating rows.
+    mov ax, [tile_draw_x]
+    add ax, 7
+    mov bx, [tile_draw_y]
+    add bx, 1
+    mov cx, 2
+    mov dx, 6
+    mov si, 4
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 4
+    mov bx, [tile_draw_y]
+    add bx, 9
+    mov cx, 2
+    mov dx, 6
+    mov si, 4
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 10
+    mov bx, [tile_draw_y]
+    add bx, 9
+    mov cx, 2
+    mov dx, 6
+    mov si, 4
+    call draw_tile_rect
+    jmp .block_done
+.other_block:
+    ; Dark brown frame.
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 16
+    mov dx, 16
+    mov si, 4
+    call draw_tile_rect
+    ; Brown empty blocks and golden active blocks.
+    mov ax, [tile_draw_x]
+    add ax, 2
+    mov bx, [tile_draw_y]
+    add bx, 2
+    mov cx, 12
+    mov dx, 12
+    mov si, 6
+    cmp byte [tile_draw_type], 3
+    je .question_fill
+    cmp byte [tile_draw_type], 4
+    jne .block_fill
+.question_fill:
+    mov si, 14
+.block_fill:
+    call draw_tile_rect
+    ; Small dark corner rivets.
+    mov ax, [tile_draw_x]
+    add ax, 3
+    mov bx, [tile_draw_y]
+    add bx, 3
+    mov cx, 2
+    mov dx, 2
+    mov si, 4
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 11
+    mov bx, [tile_draw_y]
+    add bx, 3
+    mov cx, 2
+    mov dx, 2
+    mov si, 4
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 3
+    mov bx, [tile_draw_y]
+    add bx, 11
+    mov cx, 2
+    mov dx, 2
+    mov si, 4
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 11
+    mov bx, [tile_draw_y]
+    add bx, 11
+    mov cx, 2
+    mov dx, 2
+    mov si, 4
+    call draw_tile_rect
+    cmp byte [tile_draw_type], 3
+    je .draw_question
+    cmp byte [tile_draw_type], 4
+    jne .block_done
+.draw_question:
+    mov byte [entity_sprite_mirror], 0
+    mov ax, [tile_draw_x]
+    add ax, 4
+    mov bx, [tile_draw_y]
+    add bx, 4
+    mov cx, 8
+    mov dx, 8
+    mov si, question_bitmap
+    call draw_entity_bitmap
+.block_done:
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+question_bitmap:
+    db 0,15,15,15,15,15,0,0
+    db 15,15,0,0,0,15,15,0
+    db 0,0,0,0,15,15,0,0
+    db 0,0,0,15,15,0,0,0
+    db 0,0,15,15,0,0,0,0
+    db 0,0,15,0,0,0,0,0
+    db 0,0,15,0,0,0,0,0
+    db 0,0,0,0,0,0,0,0
+
+; Draw the final vertical stack: black (13) or brown (14), each with a contrasting edge.
+draw_end_column_tile:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 16
+    mov dx, 16
+    mov si, 6
+    cmp byte [tile_draw_type], 13
+    je .fill_outer
+    mov si, 0
+.fill_outer:
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    inc ax
+    mov bx, [tile_draw_y]
+    inc bx
+    mov cx, 14
+    mov dx, 14
+    mov si, 0
+    cmp byte [tile_draw_type], 13
+    je .fill_inner
+    mov si, 6
+.fill_inner:
+    call draw_tile_rect
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+; Draw a tan staircase block with a dark frame and light upper edge.
+draw_stair_tile:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 16
+    mov dx, 16
+    mov si, 4
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 2
+    mov bx, [tile_draw_y]
+    add bx, 2
+    mov cx, 12
+    mov dx, 12
+    mov si, 6
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 2
+    mov bx, [tile_draw_y]
+    add bx, 2
+    mov cx, 12
+    mov dx, 1
+    mov si, 14
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 13
+    mov bx, [tile_draw_y]
+    add bx, 2
+    mov cx, 1
+    mov dx, 12
+    mov si, 14
+    call draw_tile_rect
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+
+; Draw the four connected pipe tiles (6-9).
+draw_pipe_tile:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    ; Solid green pipe surface.
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 16
+    mov dx, 16
+    mov si, 10
+    call draw_tile_rect
+    cmp byte [tile_draw_type], 6
+    jne .not_left_cap
+    jmp .pipe_top_left
+.not_left_cap:
+    cmp byte [tile_draw_type], 7
+    jne .not_right_cap
+    jmp .pipe_top_right
+.not_right_cap:
+    cmp byte [tile_draw_type], 8
+    jne .pipe_body_right
+    jmp .pipe_body_left
+.pipe_body_right:
+    ; Outer right edge of the shaft.
+    mov ax, [tile_draw_x]
+    add ax, 14
+    mov bx, [tile_draw_y]
+    mov cx, 2
+    mov dx, 16
+    mov si, 0
+    call draw_tile_rect
+    jmp .pipe_done
+.pipe_body_left:
+    ; Outer left edge of the shaft.
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 2
+    mov dx, 16
+    mov si, 0
+    call draw_tile_rect
+    jmp .pipe_done
+.pipe_top_left:
+    ; Black frame around the overhanging left half of the cap.
+    mov ax, [tile_draw_x]
+    sub ax, 2
+    mov bx, [tile_draw_y]
+    mov cx, 18
+    mov dx, 6
+    mov si, 0
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    dec ax
+    mov bx, [tile_draw_y]
+    inc bx
+    mov cx, 17
+    mov dx, 4
+    mov si, 10
+    call draw_tile_rect
+    ; Continuous green interior with only the outer left edge.
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    add bx, 6
+    mov cx, 2
+    mov dx, 10
+    mov si, 0
+    call draw_tile_rect
+    jmp .pipe_done
+.pipe_top_right:
+    ; Black frame around the overhanging right half of the cap.
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    mov cx, 18
+    mov dx, 6
+    mov si, 0
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    mov bx, [tile_draw_y]
+    inc bx
+    mov cx, 17
+    mov dx, 4
+    mov si, 10
+    call draw_tile_rect
+    ; Outer edge of the cap.
+    mov ax, [tile_draw_x]
+    add ax, 16
+    mov bx, [tile_draw_y]
+    mov cx, 2
+    mov dx, 6
+    mov si, 0
+    call draw_tile_rect
+    ; Outer edge of the shaft, set in from the wider cap.
+    mov ax, [tile_draw_x]
+    add ax, 14
+    mov bx, [tile_draw_y]
+    add bx, 6
+    mov cx, 2
+    mov dx, 10
+    mov si, 0
+    call draw_tile_rect
+.pipe_done:
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+
+; Draw a flag pennant and pole at the finishing tile.
+draw_flagpole:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    ; Green triangular flag, extending left from the pole.
+    mov ax, [tile_draw_x]
+    add ax, 8
+    mov bx, [tile_draw_y]
+    add bx, 2
+    mov cx, 5
+    mov dx, 2
+    mov si, 10
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 5
+    mov bx, [tile_draw_y]
+    add bx, 4
+    mov cx, 8
+    mov dx, 2
+    mov si, 10
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 2
+    mov bx, [tile_draw_y]
+    add bx, 6
+    mov cx, 11
+    mov dx, 2
+    mov si, 10
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 5
+    mov bx, [tile_draw_y]
+    add bx, 8
+    mov cx, 8
+    mov dx, 2
+    mov si, 10
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 8
+    mov bx, [tile_draw_y]
+    add bx, 10
+    mov cx, 5
+    mov dx, 2
+    mov si, 10
+    call draw_tile_rect
+    ; White center in the pennant.
+    mov ax, [tile_draw_x]
+    add ax, 8
+    mov bx, [tile_draw_y]
+    add bx, 4
+    mov cx, 3
+    mov dx, 2
+    mov si, 15
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 5
+    mov bx, [tile_draw_y]
+    add bx, 6
+    mov cx, 6
+    mov dx, 2
+    mov si, 15
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 8
+    mov bx, [tile_draw_y]
+    add bx, 8
+    mov cx, 3
+    mov dx, 2
+    mov si, 15
+    call draw_tile_rect
+    ; Finial and tall green pole down to the grass.
+    mov ax, [tile_draw_x]
+    add ax, 11
+    mov bx, [tile_draw_y]
+    sub bx, 3
+    mov cx, 5
+    mov dx, 4
+    mov si, 10
+    call draw_tile_rect
+    mov ax, [tile_draw_x]
+    add ax, 12
+    mov bx, [tile_draw_y]
+    mov cx, 3
+    mov dx, 128
+    mov si, 2
+    call draw_tile_rect
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; Draw a rectangle using AX=x, BX=y, CX=width, DX=height, SI=color.
+draw_tile_rect:
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    call draw_rect
+    ret
+
+tile_draw_x   dw 0
+tile_draw_y   dw 0
+tile_world_col dw 0
+tile_world_row dw 0
+tile_draw_type db 0
+
+; Gold coin pickup sprite.
+coin_bitmap:
+    db 0,0,6,6,6,0,0,0
+    db 0,6,14,14,14,6,0,0
+    db 6,14,14,15,14,14,6,0
+    db 6,14,14,15,14,14,6,0
+    db 6,14,14,15,14,14,6,0
+    db 6,14,14,15,14,14,6,0
+    db 6,14,14,15,14,14,6,0
+    db 6,14,14,15,14,14,6,0
+    db 6,14,14,15,14,14,6,0
+    db 6,14,14,15,14,14,6,0
+    db 0,6,14,14,14,6,0,0
+    db 0,0,6,6,6,0,0,0
+
+
+
