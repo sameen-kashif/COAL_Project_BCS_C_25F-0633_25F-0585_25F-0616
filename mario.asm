@@ -3391,3 +3391,69 @@ update_camera:
     pop bx
     pop ax
     ret
+
+
+
+    ; Module 7: IRQ1 scan-code handler. Tracks arrows, WASD, Shift, Space, P, Enter and Esc.
+; It consumes E0 prefixes, stores make/break state, acknowledges the PIC and IRETs.
+
+install_interrupts:
+    push ax
+    push dx
+    push ds
+    mov ax, 3508h
+    int 21h
+    mov [old08_off], bx
+    mov [old08_seg], es
+    mov ax, 3509h
+    int 21h
+    mov [old09_off], bx
+    mov [old09_seg], es
+    push cs
+    pop ds
+    mov dx, timer_irq
+    mov ax, 2508h
+    int 21h
+    mov dx, keyboard_irq
+    mov ax, 2509h
+    int 21h
+    pop ds
+    pop dx
+    pop ax
+    clc
+    ret
+
+keyboard_irq:
+    push ax
+    push bx
+    push ds
+    push cs
+    pop ds
+    in al, 60h
+    cmp al, 0E0h
+    jne .scan
+    mov byte [key_e0], 1
+    jmp .ack
+.scan:
+    mov byte [key_e0], 0
+    xor bh, bh
+    mov bl, al
+    and bx, 007Fh
+    cmp bx, 128
+    jae .ack
+    test al, 80h
+    jnz .release
+    cmp byte [key_state+bx], 0
+    jne .ack
+    mov byte [key_pressed+bx], 1
+    mov byte [key_state+bx], 1
+    jmp .ack
+.release:
+    mov byte [key_state+bx], 0
+.ack:
+    mov al, 20h
+    out 20h, al
+    pop ds
+    pop bx
+    pop ax
+    iret
